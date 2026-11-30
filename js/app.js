@@ -10,9 +10,10 @@ import { renderStats } from './views/stats.js';
 import { renderPlan } from './views/plan.js';
 import { renderSettings } from './views/settings.js';
 import * as F from './forms.js';
+import { speechSupported, listen, parseSpeech } from './voice.js';
 import { enableNotifications, showNotification, startReminderLoop, buildICS, saveFile } from './notify.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const $ = s => document.querySelector(s);
 const app = $('#app'), scr = $('#scr'), sheet = $('#sheet');
 
@@ -79,9 +80,10 @@ function openSheet(kind, item = null, extra = {}) {
   const d = { date: extra.date };
   const html = {
     pick: () => F.pickForm(),
-    task: () => F.taskForm(item, { date: d.date ?? (S.tab === 'tasks' && S.tv === 'jutro' ? addDays(today(), 1) : S.tab === 'tasks' && ['all', 'bez'].includes(S.tv) ? '' : S.tab === 'cal' ? S.cd : S.tab === 'plan' ? S.pd : today()) }),
-    event: () => F.eventForm(item, { date: d.date ?? (S.tab === 'cal' ? S.cd : today()), start: extra.start, end: extra.end }),
-    habit: () => F.habitForm(item),
+    task: () => F.taskForm(item, { draft: extra.draft, date: d.date ?? (S.tab === 'tasks' && S.tv === 'jutro' ? addDays(today(), 1) : S.tab === 'tasks' && ['all', 'bez'].includes(S.tv) ? '' : S.tab === 'cal' ? S.cd : S.tab === 'plan' ? S.pd : today()) }),
+    event: () => F.eventForm(item, { draft: extra.draft, date: d.date ?? (S.tab === 'cal' ? S.cd : today()), start: extra.start, end: extra.end }),
+    habit: () => F.habitForm(item, extra.draft),
+    voice: () => F.voiceForm(V),
     hdetail: () => F.habitDetailSheet(item),
     block: () => F.blockForm(item, dayLabel(S.pd).toLowerCase()),
     confirm: () => F.confirmForm(extra.title, extra.text, extra.ok),
@@ -98,6 +100,7 @@ function openSheet(kind, item = null, extra = {}) {
 function closeSheet(fromPop) {
   if (!app.classList.contains('open')) return;
   if (cur?.kind === 'onboard' && !state.settings.onboarded) return;
+  stopListening();
   app.classList.remove('open'); sheet.setAttribute('aria-hidden', 'true'); cur = null;
   document.activeElement?.blur?.();
   if (!fromPop && history.state?.sheet) history.back();
@@ -169,6 +172,72 @@ function addStarter() {
   save('habits');
 }
 
+// ---- Dodawanie głosem ----
+const V = { listening: false, text: '', parsed: null, note: '' };
+let rec = null;
+function stopListening() { if (rec) { rec.stop(); rec = null; } V.listening = false; }
+function refreshVoice() {
+  if (cur?.kind !== 'voice') return;
+  const btn = sheet.querySelector('.micbtn'), st = $('#vstatus');
+  btn.classList.toggle('on', V.listening); btn.dataset.a = V.listening ? 'vstop' : 'vlisten';
+  st.textContent = V.listening ? 'Słucham… mów teraz' : V.note || 'Stuknij mikrofon albo wpisz poniżej';
+  const ta = $('#vtext'); if (ta && document.activeElement !== ta) ta.value = V.text;
+  $('#vprev').innerHTML = V.parsed ? F.voicePreview(V.parsed) : '';
+}
+function withType(p, type) {
+  p = { ...p, type };
+  if (type === 'event') { p.date ||= today(); p.time ||= '09:00'; p.end ||= hm(Math.min(mins(p.time) + 60, 1439)); if (p.remind < 0) p.remind = 10; if (p.cat === 'inne') p.cat = 'praca'; }
+  if (type === 'habit') p.freq ||= 'daily';
+  return p;
+}
+function reparse() { const keep = V.parsed && V.forced ? V.parsed.type : null; V.parsed = V.text.trim() ? parseSpeech(V.text) : null; if (V.parsed && keep) V.parsed = withType(V.parsed, keep); }
+function startListening() {
+  if (!speechSupported()) { V.note = 'Stuknij w pole poniżej i użyj mikrofonu na klawiaturze.'; refreshVoice(); setTimeout(() => $('#vtext')?.focus(), 100); return; }
+  stopListening(); V.listening = true; V.note = ''; V.forced = false; refreshVoice();
+  rec = listen({
+    onText: txt => { V.text = txt; reparse(); refreshVoice(); },
+    onEnd: txt => { rec = null; V.listening = false; if (txt) V.text = txt; reparse(); V.note = V.text ? 'Sprawdź i stuknij „Dodaj”' : 'Nic nie usłyszałem. Spróbuj jeszcze raz.'; refreshVoice(); },
+    onError: err => {
+      rec = null; V.listening = false;
+      V.note = err === 'no-speech' ? 'Nic nie usłyszałem. Spróbuj jeszcze raz.'
+        : err === 'not-allowed' ? 'Brak zgody na mikrofon. Możesz wpisać polecenie lub użyć mikrofonu na klawiaturze.'
+        : 'Rozpoznawanie mowy jest tu niedostępne. Stuknij w pole i użyj mikrofonu na klawiaturze.';
+      refreshVoice(); if (err !== 'no-speech') setTimeout(() => $('#vtext')?.focus(), 100);
+    }
+  });
+}
+function openVoice() {
+  Object.assign(V, { listening: false, text: '', parsed: null, note: '', forced: false });
+  openSheet('voice');
+  startListening();
+}
+const HAB_ICON = [[/czyta|książ/, 'book'], [/trening|siłow|ćwicz|biega/, 'dumb'], [/angiel|język|niemiec|hiszp/, 'lang'], [/wod|pić|pici/, 'drop'], [/medyt|oddech|joga/, 'leaf'], [/wstaw|pobud/, 'rise'], [/sen|spać|spani/, 'bed'], [/muzyk|gitar|pian/, 'music'], [/pisa|dziennik/, 'pen'], [/oszczęd|wydat|budżet/, 'wallet']];
+function addFromVoice() {
+  const p = V.parsed; if (!p?.title) return;
+  let msg = '', undo;
+  if (p.type === 'habit') {
+    const h = { id: uid(), name: p.title, goal: '', freq: p.freq || 'daily', color: ['#10b981', '#0ea5e9', '#8b5cf6', '#f97316', '#e5533d', '#ca8a04'][state.habits.length % 6], icon: (HAB_ICON.find(([r]) => r.test(p.title.toLowerCase())) || [0, 'target'])[1], log: {}, created: today(), order: state.habits.length };
+    state.habits.push(h); save('habits'); msg = 'Dodano nawyk: ' + h.name; undo = () => { state.habits.splice(state.habits.indexOf(h), 1); save('habits'); render(true); };
+  } else if (p.type === 'event') {
+    const e = { id: uid(), title: p.title, date: p.date || today(), start: p.time || '09:00', end: p.end || hm(Math.min(mins(p.time || '09:00') + 60, 1439)), cat: p.cat, loc: '', desc: '', repeat: p.repeat || 'none', until: '', remind: p.remind };
+    state.events.push(e); save('events'); msg = `Dodano do kalendarza: ${dayLabel(e.date)} ${e.start}`; undo = () => { state.events.splice(state.events.indexOf(e), 1); save('events'); render(true); };
+    if (e.remind >= 0) maybeAskNotify();
+  } else {
+    const t = { id: uid(), title: p.title, notes: '', date: p.date, time: p.time, priority: p.priority, cat: p.cat, star: p.star, done: false, doneAt: '', remind: p.remind, created: new Date().toISOString() };
+    state.tasks.push(t); save('tasks'); msg = 'Dodano zadanie' + (t.date ? ': ' + dayLabel(t.date).toLowerCase() : ''); undo = () => { state.tasks.splice(state.tasks.indexOf(t), 1); save('tasks'); render(true); };
+    if (t.remind >= 0) maybeAskNotify();
+  }
+  closeSheet(); render(true); toast(msg, undo);
+}
+function editFromVoice() {
+  const p = V.parsed; if (!p) return;
+  const kind = p.type;
+  const draft = kind === 'habit' ? { name: p.title, freq: p.freq || 'daily' }
+    : kind === 'event' ? { title: p.title, date: p.date || today(), start: p.time || '09:00', end: p.end, cat: p.cat, repeat: p.repeat, remind: p.remind }
+    : { title: p.title, date: p.date, time: p.time, priority: p.priority, cat: p.cat, star: p.star, remind: p.remind };
+  stopListening(); openSheet(kind, null, { draft });
+}
+
 // ---- Obsługa kliknięć ----
 app.addEventListener('click', async e => {
   const el = e.target.closest('[data-a]'); if (!el) return;
@@ -229,7 +298,13 @@ app.addEventListener('click', async e => {
     }
     case 'wipe': openSheet('confirm', null, { title: 'Usunąć wszystkie dane?', text: 'Zadania, wydarzenia, nawyki i plany zostaną trwale usunięte z tego urządzenia. Najpierw zrób kopię zapasową.', ok: 'Usuń wszystko', onConfirm: () => { resetAll(); state.settings.onboarded = true; save(); applyTheme(); S.tab = 'today'; render(); toast('Usunięto dane'); } }); break;
     case 'install': if (installEvt) { installEvt.prompt(); const r = await installEvt.userChoice; if (r.outcome === 'accepted') { installEvt = null; ctx.canInstall = false; render(true); } } break;
-    case 'fab': openSheet('pick'); break;
+    case 'fab': if (fabLong) { fabLong = false; break; } openSheet('pick'); break;
+    case 'voice': stopListening(); Object.assign(V, { listening: false, text: '', parsed: null, note: '', forced: false }); openSheet('voice'); startListening(); break;
+    case 'vlisten': startListening(); break;
+    case 'vstop': stopListening(); refreshVoice(); break;
+    case 'vtype': if (V.parsed) { V.parsed = withType(V.parsed, v); V.forced = true; refreshVoice(); } break;
+    case 'vadd': addFromVoice(); break;
+    case 'vedit': editFromVoice(); break;
     case 'new': if (v === 'block' && S.tab !== 'plan') { S.tab = 'plan'; S.pd = today(); render(); } openSheet(v); break;
     case 'close': closeSheet(); break;
     case 'opt': {
@@ -256,6 +331,13 @@ app.addEventListener('click', async e => {
     case 'undo': if (undoFn) { const f = undoFn; undoFn = null; f(); $('#toast').classList.remove('on'); } break;
   }
 });
+
+// Przytrzymanie przycisku + otwiera od razu dodawanie głosem
+let fabTimer = null, fabLong = false;
+const fab = $('.fab');
+fab.addEventListener('pointerdown', () => { fabLong = false; fabTimer = setTimeout(() => { fabLong = true; navigator.vibrate?.(15); openVoice(); }, 500); });
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => fab.addEventListener(ev, () => clearTimeout(fabTimer)));
+fab.addEventListener('contextmenu', e => e.preventDefault());
 
 // Klik w pustą godzinę w widoku dnia/tygodnia → nowe wydarzenie o tej godzinie
 scr.addEventListener('dblclick', e => addAtHour(e));
@@ -286,10 +368,12 @@ app.addEventListener('change', e => {
 });
 app.addEventListener('input', e => {
   if (e.target.id === 'q') { S.q = e.target.value; render(true); }
+  if (e.target.id === 'vtext') { if (V.listening) { stopListening(); V.note = 'Sprawdź i stuknij „Dodaj”'; refreshVoice(); } V.text = e.target.value; reparse(); $('#vprev').innerHTML = V.parsed ? F.voicePreview(V.parsed) : ''; }
   if (e.target.classList.contains('err') && e.target.value.trim()) e.target.classList.remove('err');
 });
 app.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeSheet();
+  if (e.key === 'Enter' && e.target.id === 'vtext') { e.preventDefault(); e.target.blur(); if (V.parsed?.title) addFromVoice(); }
   if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.type !== 'search' && cur && ['task', 'event', 'habit', 'block'].includes(cur.kind)) { e.preventDefault(); saveSheet(); }
   if (e.key === 'Enter' && e.target.id === 'f_title' && cur?.kind === 'onboard') { e.preventDefault(); sheet.querySelector('[data-a=onboard]').click(); }
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset?.a === 'habd') { e.preventDefault(); e.target.click(); }

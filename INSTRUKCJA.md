@@ -43,6 +43,7 @@ Na Androidzie: otwórz adres w Chrome → menu ⋮ → **Zainstaluj aplikację**
 ## 5. Jak korzystać (skrót)
 
 - **+** (pomarańczowy przycisk): dodaj zadanie, wydarzenie, nawyk albo blok w planie dnia.
+- **Dodawanie głosem**: w menu **+** wybierz „Powiedz, co dodać” albo przytrzymaj przycisk **+**. Powiedz np. „Jutro o 15 zadzwonić do mamy”, „Spotkanie z klientem w czwartek od 10 do 11”, „Nowy nawyk picie wody codziennie” albo „Zapłacić rachunek do piątku, to pilne”. Aplikacja sama rozpozna, czy to zadanie, wydarzenie czy nawyk, oraz datę, godzinę, kategorię i priorytet. Pokaże podgląd: stuknij **Dodaj** albo **Szczegóły**, żeby coś poprawić. Jeśli w trybie aplikacji iPhone nie pozwoli na mikrofon, stuknij w pole tekstowe i użyj mikrofonu na klawiaturze, a efekt będzie ten sam.
 - **Odhaczanie**: stuknij kółko przy zadaniu. Pod spodem pojawi się „Cofnij”.
 - **Mój dzień** (z ekranu Dzisiaj): wstaw zadania z danego dnia, dodaj bloki i przerwy, przeciągaj za uchwyt ⋮⋮. Godziny przeliczają się same od godziny startu. Wieczorem pojawia się karta „Zaplanuj jutro”.
 - **Kalendarz**: dzień, tydzień i miesiąc. Podwójne stuknięcie w pustą godzinę dodaje wydarzenie o tej porze.

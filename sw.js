@@ -1,9 +1,9 @@
 // Service Worker: działanie offline (cache plików aplikacji) i obsługa kliknięć w powiadomienia.
 // Przy każdej zmianie plików aplikacji podnieś numer wersji, aby telefony pobrały nową wersję.
-const VERSION = 'planner-v1.0.0';
+const VERSION = 'planner-v1.1.0';
 const FILES = [
   './', 'index.html', 'manifest.json', 'css/app.css',
-  'js/app.js', 'js/store.js', 'js/util.js', 'js/model.js', 'js/components.js', 'js/forms.js', 'js/notify.js',
+  'js/app.js', 'js/store.js', 'js/util.js', 'js/model.js', 'js/components.js', 'js/forms.js', 'js/notify.js', 'js/voice.js',
   'js/views/today.js', 'js/views/tasks.js', 'js/views/calendar.js', 'js/views/habits.js', 'js/views/stats.js', 'js/views/plan.js', 'js/views/settings.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'
 ];
